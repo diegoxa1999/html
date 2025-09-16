@@ -1,0 +1,900 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Detector de Movimiento de Píxeles — Pro</title>
+<style>
+  :root{
+    --bg:#0b0b0f; --card:#13131a; --ink:#eaeaea; --mut:#a8a8b3; --acc:#6ee7ff; --ok:#86efac; --warn:#fde047; --bad:#fca5a5; --line:#232336;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+  header{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  header h1{font-size:16px;margin:0}
+  header .pill{font-size:12px;color:#111;background:var(--acc);padding:4px 8px;border-radius:999px}
+  .wrap{display:grid;grid-template-columns:360px 1fr;gap:14px;padding:14px}
+  @media (max-width:1100px){.wrap{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+  .row{display:flex;gap:10px;flex-wrap:wrap}
+  .col{display:flex;flex-direction:column;gap:8px}
+  label{font-size:12px;color:var(--mut);display:flex;justify-content:space-between;gap:8px}
+  input[type="range"]{width:100%}
+  select,button,input[type="number"],input[type="text"]{
+    background:#0f0f15;border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:8px
+  }
+  button{cursor:pointer}
+  button.primary{background:var(--acc);color:#111;border:none}
+  button.ghost{background:transparent;border:1px dashed var(--line)}
+  .sect h3{margin:6px 0 4px 0;font-size:13px;color:#cfd3ff}
+  canvas#view{width:100%;max-height:70vh;border-radius:12px;border:1px solid var(--line);background:#000}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .status{font-size:12px;color:var(--mut);display:flex;gap:12px;align-items:center}
+  .badge{padding:2px 6px;border-radius:8px;background:#0f172a;border:1px solid #1f2a44;color:#cde}
+  .legend{font-size:12px;color:#a0aec0}
+  details{border:1px dashed var(--line);border-radius:10px;padding:8px}
+  summary{cursor:pointer;color:#cfd3ff}
+  .anchors{display:flex;flex-wrap:wrap;gap:6px}
+  .anchors .badge{background:#1c2438}
+</style>
+</head>
+<body>
+<header>
+  <h1>Detector de Movimiento de Píxeles — Pro</h1>
+  <span class="pill">HTML único</span>
+  <span class="status" id="status">
+    <span class="badge" id="modeBadge">modo: inactivo</span>
+    <span class="badge" id="fpsBadge">0 fps</span>
+    <span class="badge" id="eventBadge">evento: —</span>
+  </span>
+</header>
+
+<div class="wrap">
+  <!-- Panel izquierdo (controles) -->
+  <div class="card">
+    <div class="sect">
+      <h3>Fuente</h3>
+      <div class="row">
+        <button class="primary" id="btnWebcam">Webcam</button>
+        <input type="file" id="fileInput" accept="video/*" />
+        <button class="ghost" id="btnStop">Detener</button>
+      </div>
+      <div class="col">
+        <label>Dispositivo de cámara
+          <select id="deviceSelect"></select>
+        </label>
+        <div class="grid">
+          <label>Resolución (ideal)
+            <select id="resSelect">
+              <option value="default">Auto</option>
+              <option value="1280x720">1280×720</option>
+              <option value="1920x1080">1920×1080</option>
+              <option value="640x480">640×480</option>
+            </select>
+          </label>
+          <label>Límite FPS
+            <input type="number" id="fpsCap" min="1" max="60" step="1" value="30" />
+          </label>
+        </div>
+        <div class="row">
+          <button id="applyConstraints">Aplicar constraints (si soporta)</button>
+        </div>
+        <p class="legend">Tip: para usar webcam desde archivo local, sirve el HTML en <span class="mono">http://localhost</span>.</p>
+      </div>
+    </div>
+
+    <div class="sect">
+      <h3>Procesamiento</h3>
+      <label>Escala de procesamiento (reduce carga) <span><span id="scaleVal">0.5</span>×</span>
+        <input type="range" id="scale" min="0.2" max="1.0" step="0.05" value="0.5">
+      </label>
+      <label>Desenfoque (anti-ruido) <span><span id="blurVal">1</span> px</span>
+        <input type="range" id="blur" min="0" max="2" step="1" value="1">
+      </label>
+      <label>Umbral (0-255) <span id="thrVal">20</span>
+        <input type="range" id="threshold" min="0" max="255" step="1" value="20">
+      </label>
+      <label>Modelo de fondo: tasa aprendizaje α <span id="alphaVal">0.05</span>
+        <input type="range" id="alpha" min="0.0" max="1.0" step="0.01" value="0.05">
+      </label>
+      <label>Filtro binario (mayoría 3×3, iteraciones) <span id="morphVal">1</span>
+        <input type="range" id="morph" min="0" max="3" step="1" value="1">
+      </label>
+      <div class="grid">
+        <label>Mín. área blob (px proc.)
+          <input type="number" id="minArea" min="1" value="50">
+        </label>
+        <label>Histeresis evento (on/off)
+          <input type="text" id="hyst" class="mono" value="30/10">
+        </label>
+      </div>
+      <div class="row">
+        <button id="btnCalib">Calibrar fondo</button>
+        <button id="btnAutoThr">Auto-umbral (5 s)</button>
+        <label style="align-items:center;gap:6px"><input type="checkbox" id="chkBoxes" checked> Dibujar cajas</label>
+        <label style="align-items:center;gap:6px"><input type="checkbox" id="chkBlobs" checked> Detectar blobs</label>
+      </div>
+    </div>
+
+    <div class="sect">
+      <h3>ROI & Heatmap</h3>
+      <div class="row">
+        <button id="roiToggle">ROI: Completa</button>
+        <button id="roiClear">Limpiar ROI</button>
+      </div>
+      <label>Heatmap fuerza <span id="hmStrVal">0.6</span>
+        <input type="range" id="hmStrength" min="0.0" max="2.0" step="0.05" value="0.6">
+      </label>
+      <label>Heatmap decaimiento <span id="hmDecVal">0.98</span>
+        <input type="range" id="hmDecay" min="0.90" max="0.999" step="0.001" value="0.980">
+      </label>
+      <label>Suavizado temporal (frames) <span id="smoothVal">3</span>
+        <input type="range" id="smooth" min="1" max="20" step="1" value="3">
+      </label>
+    </div>
+
+    <div class="sect">
+      <h3>Anclas (puntos de control)</h3>
+      <div class="row">
+        <button id="addAnchor">Agregar (click en video)</button>
+        <button id="clearAnchors">Quitar todas</button>
+        <label>Radio (px proc.)
+          <input type="number" id="anchorR" min="1" value="4">
+        </label>
+      </div>
+      <div class="anchors" id="anchorList"></div>
+      <canvas id="chart" width="320" height="80"></canvas>
+      <p class="legend">El gráfico muestra el puntaje de movimiento (suavizado) y, en tenue, el crudo.</p>
+    </div>
+
+    <div class="sect">
+      <h3>Registro & utilidades</h3>
+      <div class="row">
+        <button id="btnSnap">Snapshot</button>
+        <button id="btnCSV">Descargar CSV</button>
+        <button id="btnResetLog">Reset log</button>
+      </div>
+      <details>
+        <summary>Ayuda rápida</summary>
+        <ul>
+          <li>Arrastra con el mouse sobre el video para definir una <b>ROI</b>.</li>
+          <li><b>Calibrar fondo</b> congela el fondo actual para comparación.</li>
+          <li><b>Auto-umbral</b> estima un umbral robusto a partir del ruido.</li>
+          <li>Haz click en <b>Agregar ancla</b> y luego sobre el video.</li>
+        </ul>
+      </details>
+    </div>
+  </div>
+
+  <!-- Panel derecho (video + overlays) -->
+  <div class="card">
+    <div class="row" style="align-items:center;justify-content:space-between;margin-bottom:8px">
+      <div class="status">
+        <span>Resolución fuente: <span id="srcRes">—</span></span>
+        <span>Proc: <span id="procRes">—</span></span>
+        <span>ROI: <span id="roiInfo">full</span></span>
+      </div>
+      <div class="row">
+        <label style="align-items:center;gap:6px"><input type="checkbox" id="showHeat" checked> Heatmap</label>
+        <label style="align-items:center;gap:6px"><input type="checkbox" id="showDiff" > Dif. binaria</label>
+        <label style="align-items:center;gap:6px"><input type="checkbox" id="showBg" > Fondo</label>
+      </div>
+    </div>
+    <canvas id="view"></canvas>
+    <!-- Video fuente oculto -->
+    <video id="video" playsinline muted style="display:none"></video>
+  </div>
+</div>
+
+<script>
+(function(){
+  const els = {
+    video: document.getElementById('video'),
+    view: document.getElementById('view'),
+    deviceSelect: document.getElementById('deviceSelect'),
+    resSelect: document.getElementById('resSelect'),
+    btnWebcam: document.getElementById('btnWebcam'),
+    btnStop: document.getElementById('btnStop'),
+    fileInput: document.getElementById('fileInput'),
+    applyConstraints: document.getElementById('applyConstraints'),
+    scale: document.getElementById('scale'),
+    blur: document.getElementById('blur'),
+    threshold: document.getElementById('threshold'),
+    alpha: document.getElementById('alpha'),
+    morph: document.getElementById('morph'),
+    minArea: document.getElementById('minArea'),
+    hyst: document.getElementById('hyst'),
+    chkBoxes: document.getElementById('chkBoxes'),
+    chkBlobs: document.getElementById('chkBlobs'),
+    hmStrength: document.getElementById('hmStrength'),
+    hmDecay: document.getElementById('hmDecay'),
+    smooth: document.getElementById('smooth'),
+    addAnchor: document.getElementById('addAnchor'),
+    clearAnchors: document.getElementById('clearAnchors'),
+    anchorR: document.getElementById('anchorR'),
+    anchorList: document.getElementById('anchorList'),
+    chart: document.getElementById('chart'),
+    btnCalib: document.getElementById('btnCalib'),
+    btnAutoThr: document.getElementById('btnAutoThr'),
+    btnCSV: document.getElementById('btnCSV'),
+    btnResetLog: document.getElementById('btnResetLog'),
+    btnSnap: document.getElementById('btnSnap'),
+    fpsCap: document.getElementById('fpsCap'),
+    roiToggle: document.getElementById('roiToggle'),
+    roiClear: document.getElementById('roiClear'),
+    showHeat: document.getElementById('showHeat'),
+    showDiff: document.getElementById('showDiff'),
+    showBg: document.getElementById('showBg'),
+    // badges
+    modeBadge: document.getElementById('modeBadge'),
+    fpsBadge: document.getElementById('fpsBadge'),
+    eventBadge: document.getElementById('eventBadge'),
+    srcRes: document.getElementById('srcRes'),
+    procRes: document.getElementById('procRes'),
+    roiInfo: document.getElementById('roiInfo'),
+    // live labels
+    scaleVal: document.getElementById('scaleVal'),
+    blurVal: document.getElementById('blurVal'),
+    thrVal: document.getElementById('thrVal'),
+    alphaVal: document.getElementById('alphaVal'),
+    morphVal: document.getElementById('morphVal'),
+    hmStrVal: document.getElementById('hmStrVal'),
+    hmDecVal: document.getElementById('hmDecVal'),
+    smoothVal: document.getElementById('smoothVal'),
+  };
+
+  // State
+  let stream = null;
+  let playing = false;
+  let wantAddAnchor = false;
+
+  const viewCtx = els.view.getContext('2d');
+  let procW = 320, procH = 180; // base; ajustable
+  let scale = parseFloat(els.scale.value);
+  let blurK = parseInt(els.blur.value);
+  let thr = parseInt(els.threshold.value);
+  let alpha = parseFloat(els.alpha.value);
+  let morphIter = parseInt(els.morph.value);
+  let minArea = parseInt(els.minArea.value);
+  let fpsCap = parseInt(els.fpsCap.value);
+  let hmStrength = parseFloat(els.hmStrength.value);
+  let hmDecay = parseFloat(els.hmDecay.value);
+  let smoothN = parseInt(els.smooth.value);
+
+  let srcW=0, srcH=0;
+  let lastFrameTs=0, fps=0;
+  let roi = null; // {x0,y0,x1,y1} en coords de display; se mapea a proc
+  let drawingROI = false, roiStart=null;
+  let anchors = []; // [{x,y,id}]
+  let anchorId=1;
+
+  // Buffers (proc)
+  let cur=null, bg=null, diff=null, bin=null, heat=null, tmp=null;
+  let motionSeries = [], rawSeries=[];
+  const SERIES_MAX = 320;
+
+  // Logging
+  const log = [];
+  log.push(['ts','mode','motion','motion_smooth','event','roi','params','anchors_json'].join(','));
+
+  function fmt(n){ return Math.round(n*100)/100 }
+
+  function updateLiveLabels(){
+    els.scaleVal.textContent = scale.toFixed(2);
+    els.blurVal.textContent = blurK.toString();
+    els.thrVal.textContent = thr.toString();
+    els.alphaVal.textContent = alpha.toFixed(2);
+    els.morphVal.textContent = morphIter.toString();
+    els.hmStrVal.textContent = hmStrength.toFixed(2);
+    els.hmDecVal.textContent = hmDecay.toFixed(3);
+    els.smoothVal.textContent = smoothN.toString();
+  }
+
+  function setModeBadge(txt){ els.modeBadge.textContent = 'modo: ' + txt; }
+  function setFpsBadge(v){ els.fpsBadge.textContent = fmt(v) + ' fps'; }
+  function setEventBadge(on){ els.eventBadge.textContent = 'evento: ' + (on ? 'ACTIVO' : '—'); els.eventBadge.style.background = on ? '#3a4d2d' : '#0f172a'; els.eventBadge.style.borderColor = on ? '#4c7a3a' : '#1f2a44'; }
+
+  // Heatmap palette simple (blue->cyan->yellow->red)
+  function heatColor(v){
+    // v [0,1]
+    const x = Math.max(0, Math.min(1, v));
+    const r = Math.max(0, Math.min(255, 255*(x>0.5? (x-0.5)*2 : 0)));
+    const g = Math.max(0, Math.min(255, 255*(x>0.25? (x-0.25)*4 : 0)));
+    const b = Math.max(0, Math.min(255, 255*(x<0.5? (1 - x*2) : 0)));
+    return [r|0,g|0,b|0, 140];
+  }
+
+  function ensureBuffers(){
+    if (procW<=0 || procH<=0) return;
+    cur = new Uint8ClampedArray(procW*procH);
+    bg  = new Float32Array(procW*procH);
+    diff= new Uint8ClampedArray(procW*procH);
+    bin = new Uint8ClampedArray(procW*procH);
+    heat= new Float32Array(procW*procH);
+    tmp = new Uint8ClampedArray(procW*procH);
+  }
+
+  async function listDevices(){
+    try{
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const cams = devices.filter(d=>d.kind==='videoinput');
+      els.deviceSelect.innerHTML = '';
+      cams.forEach((c,i)=>{
+        const opt = document.createElement('option');
+        opt.value = c.deviceId;
+        opt.textContent = c.label || ('Cámara '+(i+1));
+        els.deviceSelect.appendChild(opt);
+      });
+    }catch(e){ console.warn(e); }
+  }
+
+  function resConstraint(){
+    const v = els.resSelect.value;
+    if (v==='default') return {};
+    const [w,h] = v.split('x').map(Number);
+    return { width: {ideal:w}, height:{ideal:h} };
+  }
+
+  async function startWebcam(){
+    stopAll();
+    try{
+      const devId = els.deviceSelect.value || undefined;
+      const constraints = {
+        audio:false,
+        video: Object.assign({ deviceId: devId?{exact:devId}:undefined, frameRate:{ideal: fpsCap} }, resConstraint())
+      };
+      stream = await navigator.mediaDevices.getUserMedia(constraints);
+      els.video.srcObject = stream;
+      await els.video.play();
+      setModeBadge('webcam');
+      afterPlay();
+    }catch(e){
+      alert('Error iniciando webcam: '+e.message+'\nSi abriste el HTML como archivo, sirve en http://localhost.');
+    }
+  }
+
+  async function applyMediaConstraints(){
+    try{
+      const tracks = stream ? stream.getVideoTracks() : [];
+      if (!tracks.length) return;
+      const track = tracks[0];
+      await track.applyConstraints(Object.assign(resConstraint(), { frameRate: fpsCap }));
+    }catch(e){
+      alert('No se pudo aplicar constraints: '+e.message);
+    }
+  }
+
+  function stopAll(){
+    playing = false;
+    if (stream){
+      stream.getTracks().forEach(t=>t.stop());
+      stream=null;
+    }
+    els.video.pause();
+    setModeBadge('inactivo');
+  }
+
+  function loadFile(file){
+    stopAll();
+    const url = URL.createObjectURL(file);
+    els.video.src = url;
+    els.video.loop = true;
+    els.video.muted = true;
+    els.video.play().then(()=>{ setModeBadge('archivo'); afterPlay(); })
+      .catch(e=>alert('No se pudo reproducir: '+e.message));
+  }
+
+  function afterPlay(){
+    srcW = els.video.videoWidth;
+    srcH = els.video.videoHeight;
+    if (!srcW || !srcH){ setTimeout(afterPlay,50); return; }
+    els.srcRes.textContent = srcW+'×'+srcH;
+
+    // Ajusta canvas de visualización
+    els.view.width = srcW;
+    els.view.height= srcH;
+
+    // Resolución de procesamiento
+    procW = Math.max(8, Math.round(srcW*scale));
+    procH = Math.max(8, Math.round(srcH*scale));
+    ensureBuffers();
+    els.procRes.textContent = procW+'×'+procH;
+
+    // Inicializa fondo con el primer frame
+    grabToGray(cur);
+    for (let i=0;i<bg.length;i++) bg[i]=cur[i];
+    motionSeries.length=0; rawSeries.length=0;
+    playing = true;
+    lastFrameTs = performance.now();
+    requestAnimationFrame(loop);
+  }
+
+  function grabToGray(dst){
+    // Dibuja frame a tamaño proc y convierte a luminancia
+    const off = document.createElement('canvas');
+    off.width = procW; off.height=procH;
+    const octx = off.getContext('2d', {willReadFrequently:true});
+    octx.drawImage(els.video, 0,0, procW, procH);
+    const img = octx.getImageData(0,0,procW,procH).data;
+    for (let i=0, j=0;i<img.length;i+=4, j++){
+      // luminancia lineal
+      dst[j] = (0.2126*img[i] + 0.7152*img[i+1] + 0.0722*img[i+2])|0;
+    }
+  }
+
+  function boxBlur1(src, dst, w,h){
+    // 3x3 box blur, 1 pasada
+    for (let y=0;y<h;y++){
+      for (let x=0;x<w;x++){
+        let s=0, c=0;
+        for (let dy=-1; dy<=1; dy++){
+          const yy = y+dy; if (yy<0||yy>=h) continue;
+          for (let dx=-1; dx<=1; dx++){
+            const xx = x+dx; if (xx<0||xx>=w) continue;
+            s += src[yy*w+xx]; c++;
+          }
+        }
+        dst[y*w+x] = (s/c)|0;
+      }
+    }
+  }
+
+  function majorityFilter(src,dst,w,h){
+    // Binario mayoritario 3x3
+    for (let y=0;y<h;y++){
+      for (let x=0;x<w;x++){
+        let s=0, c=0;
+        for (let dy=-1; dy<=1; dy++){
+          const yy=y+dy; if (yy<0||yy>=h) continue;
+          for (let dx=-1; dx<=1; dx++){
+            const xx=x+dx; if (xx<0||xx>=w) continue;
+            s += src[yy*w+xx]>0 ? 1:0; c++;
+          }
+        }
+        dst[y*w+x] = (s >= 5) ? 255 : 0;
+      }
+    }
+  }
+
+  function applyROI(x,y){
+    if (!roi) return true;
+    const [rx0,ry0,rx1,ry1] = roiToProc();
+    return (x>=rx0 && x<=rx1 && y>=ry0 && y<=ry1);
+  }
+
+  function roiToProc(){
+    if (!roi) return [0,0,procW-1,procH-1];
+    // roi en coords de display (srcW×srcH) -> proc
+    const rx0 = Math.floor(roi.x0*procW/srcW);
+    const ry0 = Math.floor(roi.y0*procH/srcH);
+    const rx1 = Math.floor(roi.x1*procW/srcW);
+    const ry1 = Math.floor(roi.y1*procH/srcH);
+    return [Math.min(rx0,rx1), Math.min(ry0,ry1), Math.max(rx0,rx1), Math.max(ry0,ry1)];
+  }
+
+  function loop(ts){
+    if (!playing) return;
+    const dt = ts - lastFrameTs;
+    const minDt = 1000/Math.max(1,fpsCap);
+    if (dt < minDt){ requestAnimationFrame(loop); return; }
+    fps = 1000/dt; lastFrameTs = ts; setFpsBadge(fps);
+
+    // 1) Captura a gris
+    grabToGray(cur);
+
+    // 2) Desenfoque opcional
+    let work = cur;
+    if (blurK>0){
+      boxBlur1(work, tmp, procW, procH);
+      work = tmp;
+      if (blurK>1){ boxBlur1(work, tmp, procW, procH); work = tmp; }
+    }
+
+    // 3) Fondo adaptable y diferencia
+    let sum=0, countROI=0;
+    for (let i=0;i<work.length;i++){
+      const d = Math.abs(work[i] - bg[i]);
+      diff[i] = d;
+      // update bg running average
+      bg[i] = (1-alpha)*bg[i] + alpha*work[i];
+    }
+
+    // 4) Umbral + ROI
+    const [rx0,ry0,rx1,ry1] = roiToProc();
+    for (let y=0;y<procH;y++){
+      for (let x=0;x<procW;x++){
+        const i = y*procW+x;
+        let v = diff[i] >= thr ? 255 : 0;
+        if (!(x>=rx0 && x<=rx1 && y>=ry0 && y<=ry1)) v = 0;
+        bin[i] = v;
+        if (v){ sum++; countROI++; }
+      }
+    }
+
+    // 5) Filtro binario (anti-ruido)
+    for (let k=0;k<morphIter;k++){
+      majorityFilter(bin,tmp,procW,procH);
+      // swap
+      const t = bin; bin=tmp; tmp=t;
+    }
+
+    // 6) Heatmap (acumulativo con decaimiento)
+    for (let i=0;i<heat.length;i++){
+      heat[i] = heat[i]*hmDecay + (bin[i]>0 ? hmStrength : 0);
+    }
+
+    // 7) Blobs
+    let boxes = [];
+    if (els.chkBlobs.checked){
+      boxes = findBlobs(bin, procW, procH, minArea);
+      // clip a ROI
+      boxes = boxes.filter(b=>{
+        return !(b.x1<rx0 || b.x0>rx1 || b.y1<ry0 || b.y0>ry1);
+      });
+    }
+
+    // 8) Anchors (puntaje local)
+    const aR = Math.max(1, parseInt(els.anchorR.value));
+    const anchorVals = anchors.map(a=>{
+      const ax = Math.floor(a.x*procW/srcW), ay = Math.floor(a.y*procH/srcH);
+      let s=0,c=0;
+      for (let dy=-aR;dy<=aR;dy++){
+        const yy=ay+dy; if (yy<0||yy>=procH) continue;
+        for (let dx=-aR;dx<=aR;dx++){
+          const xx=ax+dx; if (xx<0||xx>=procW) continue;
+          const i = yy*procW+xx;
+          if (bin[i]) s++;
+          c++;
+        }
+      }
+      return {id:a.id, value: c? s/c : 0};
+    });
+
+    // 9) Evento con histéresis
+    let [onThr, offThr] = els.hyst.value.split('/').map(v=>parseFloat(v||'0'));
+    if (!isFinite(onThr)) onThr=30; if (!isFinite(offThr)) offThr=10;
+    const motionPct = 100 * (sum/(procW*procH));
+    rawSeries.push(motionPct); if (rawSeries.length>SERIES_MAX) rawSeries.shift();
+    const mSmooth = smoothArray(rawSeries, smoothN).slice(-1)[0] || motionPct;
+    let eventOn = false;
+    // Simple memory of last event state:
+    if (typeof loop.eventState==='undefined') loop.eventState=false;
+    if (!loop.eventState && mSmooth>=onThr) loop.eventState=true;
+    if (loop.eventState && mSmooth<=offThr) loop.eventState=false;
+    eventOn = loop.eventState;
+    setEventBadge(eventOn);
+
+    // 10) Dibujo
+    drawComposite(boxes, anchors, anchorVals);
+
+    // 11) Log cada frame (compacto)
+    const row = [
+      new Date().toISOString(),
+      stream?'webcam':'archivo',
+      motionPct.toFixed(3),
+      (mSmooth||0).toFixed(3),
+      eventOn?1:0,
+      roi?JSON.stringify([roi.x0,roi.y0,roi.x1,roi.y1]):'full',
+      JSON.stringify({thr,alpha,blurK,morphIter,scale,hmStrength,hmDecay,minArea}),
+      JSON.stringify(anchorVals)
+    ].join(',');
+    log.push(row);
+
+    requestAnimationFrame(loop);
+  }
+
+  function drawComposite(boxes, anchors, anchorVals){
+    // base: frame original
+    viewCtx.drawImage(els.video,0,0,els.view.width,els.view.height);
+
+    // overlays
+    if (els.showHeat.checked){
+      const img = viewCtx.getImageData(0,0,els.view.width,els.view.height);
+      // Mapea proc heat -> display
+      for (let y=0;y<els.view.height;y++){
+        const py = Math.floor(y*procH/srcH);
+        for (let x=0;x<els.view.width;x++){
+          const px = Math.floor(x*procW/srcW);
+          const iProc = py*procW+px;
+          const v = Math.max(0, Math.min(1, heat[iProc]));
+          if (v>0.01){
+            const [r,g,b,a] = heatColor(Math.min(1, v));
+            const idx = (y*els.view.width + x)*4;
+            // alpha blend over image
+            img.data[idx+0] = (img.data[idx+0]*(255-a) + r*a)/255;
+            img.data[idx+1] = (img.data[idx+1]*(255-a) + g*a)/255;
+            img.data[idx+2] = (img.data[idx+2]*(255-a) + b*a)/255;
+          }
+        }
+      }
+      viewCtx.putImageData(img,0,0);
+    }
+
+    if (els.showDiff.checked){
+      // mostrar diff binaria en monocromo semi-transparente
+      const img = viewCtx.getImageData(0,0,els.view.width,els.view.height);
+      for (let y=0;y<els.view.height;y++){
+        const py = Math.floor(y*procH/srcH);
+        for (let x=0;x<els.view.width;x++){
+          const px = Math.floor(x*procW/srcW);
+          const iProc = py*procW+px;
+          if (bin[iProc]){
+            const idx = (y*els.view.width + x)*4;
+            img.data[idx+0] = 255;
+            img.data[idx+1] = 255;
+            img.data[idx+2] = 255;
+          }
+        }
+      }
+      viewCtx.putImageData(img,0,0);
+    }
+
+    if (els.showBg.checked){
+      // dibuja fondo estimado en mini en esquina
+      const w= Math.round(els.view.width*0.2);
+      const h= Math.round(els.view.height*0.2);
+      const off = document.createElement('canvas'); off.width=procW; off.height=procH;
+      const octx = off.getContext('2d');
+      const imgd = octx.createImageData(procW,procH);
+      for (let i=0;i<bg.length;i++){
+        const v = Math.max(0,Math.min(255, bg[i]|0));
+        imgd.data[i*4+0]=v; imgd.data[i*4+1]=v; imgd.data[i*4+2]=v; imgd.data[i*4+3]=255;
+      }
+      octx.putImageData(imgd,0,0);
+      viewCtx.save();
+      viewCtx.globalAlpha=0.9;
+      viewCtx.drawImage(off, 8,8, w,h);
+      viewCtx.strokeStyle='#6ee7ff'; viewCtx.strokeRect(8,8,w,h);
+      viewCtx.restore();
+    }
+
+    // ROI
+    if (roi){
+      viewCtx.save();
+      viewCtx.strokeStyle='#6ee7ff'; viewCtx.lineWidth=2;
+      viewCtx.setLineDash([6,4]);
+      viewCtx.strokeRect(Math.min(roi.x0,roi.x1), Math.min(roi.y0,roi.y1),
+                         Math.abs(roi.x1-roi.x0), Math.abs(roi.y1-roi.y0));
+      viewCtx.restore();
+    }
+
+    // Boxes
+    if (els.chkBoxes.checked){
+      viewCtx.save();
+      viewCtx.strokeStyle='#86efac'; viewCtx.lineWidth=2;
+      for (const b of boxes){
+        // map proc -> display
+        const x = Math.round(b.x0*srcW/procW);
+        const y = Math.round(b.y0*srcH/procH);
+        const w = Math.round((b.x1-b.x0+1)*srcW/procW);
+        const h = Math.round((b.y1-b.y0+1)*srcH/procH);
+        viewCtx.strokeRect(x,y,w,h);
+      }
+      viewCtx.restore();
+    }
+
+    // Anchors
+    viewCtx.save();
+    for (const a of anchors){
+      viewCtx.beginPath();
+      viewCtx.arc(a.x,a.y, 6, 0, Math.PI*2);
+      viewCtx.strokeStyle='#fde047'; viewCtx.lineWidth=2; viewCtx.stroke();
+      viewCtx.fillStyle='rgba(253,224,71,0.15)'; viewCtx.fill();
+      viewCtx.font='12px ui-monospace'; viewCtx.fillStyle='#fde047';
+      viewCtx.fillText('#'+a.id, a.x+8, a.y-6);
+    }
+    viewCtx.restore();
+
+    // Chart
+    drawChart();
+  }
+
+  function drawChart(){
+    const ctx = els.chart.getContext('2d');
+    const W = els.chart.width, H = els.chart.height;
+    ctx.clearRect(0,0,W,H);
+    ctx.fillStyle='#0f172a'; ctx.fillRect(0,0,W,H);
+    // Ejes
+    ctx.strokeStyle='#233'; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(0,H-0.5); ctx.lineTo(W,H-0.5); ctx.stroke();
+    // series
+    const sRaw = rawSeries;
+    const sSm = smoothArray(rawSeries, smoothN);
+    function drawSeries(arr, alpha, thick){
+      if (!arr.length) return;
+      ctx.save();
+      ctx.globalAlpha=alpha; ctx.strokeStyle='#6ee7ff'; ctx.lineWidth=thick;
+      const n = arr.length;
+      ctx.beginPath();
+      for (let i=0;i<n;i++){
+        const x = i*(W/(SERIES_MAX-1));
+        const y = H - (arr[i]/100)*H;
+        if (i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    drawSeries(sRaw, 0.3, 1);
+    drawSeries(sSm, 1.0, 2);
+  }
+
+  function smoothArray(arr, k){
+    if (k<=1) return arr.slice();
+    const out = new Array(arr.length).fill(0);
+    let acc=0;
+    for (let i=0;i<arr.length;i++){
+      acc += arr[i];
+      if (i>=k) acc -= arr[i-k];
+      out[i] = acc / Math.min(i+1,k);
+    }
+    return out;
+  }
+
+  function findBlobs(bin,w,h,minArea){
+    const visited = new Uint8Array(w*h);
+    const boxes=[];
+    const stack = [];
+    for (let y=0;y<h;y++){
+      for (let x=0;x<w;x++){
+        const i=y*w+x;
+        if (!bin[i] || visited[i]) continue;
+        // flood fill
+        let x0=x, y0=y, x1=x, y1=y, area=0;
+        stack.length=0; stack.push(i);
+        visited[i]=1;
+        while (stack.length){
+          const p = stack.pop();
+          const py = (p/w)|0, px = p - py*w;
+          area++;
+          if (px<x0) x0=px; if (py<y0) y0=py;
+          if (px>x1) x1=px; if (py>y1) y1=py;
+          // 4-vecinos
+          const nbr = [p-1, p+1, p-w, p+w];
+          for (const q of nbr){
+            if (q<0 || q>=w*h) continue;
+            const qy=(q/w)|0, qx=q - qy*w;
+            if (Math.abs(qx-px)+Math.abs(qy-py)!==1) continue;
+            if (bin[q] && !visited[q]){ visited[q]=1; stack.push(q); }
+          }
+        }
+        if (area>=minArea) boxes.push({x0,y0,x1,y1,area});
+      }
+    }
+    return boxes;
+  }
+
+  // ROI mouse handling
+  els.view.addEventListener('mousedown', (e)=>{
+    const rect = els.view.getBoundingClientRect();
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    if (wantAddAnchor){
+      anchors.push({x:Math.round(x), y:Math.round(y), id: anchorId++});
+      renderAnchorsList();
+      wantAddAnchor=false;
+      return;
+    }
+    drawingROI=true; roiStart={x,y};
+    roi = {x0:x,y0:y,x1:x,y1:y};
+  });
+  window.addEventListener('mousemove',(e)=>{
+    if (!drawingROI) return;
+    const rect = els.view.getBoundingClientRect();
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    roi.x1 = Math.max(0, Math.min(els.view.width, x));
+    roi.y1 = Math.max(0, Math.min(els.view.height, y));
+    els.roiInfo.textContent = Math.abs(roi.x1-roi.x0)+'×'+Math.abs(roi.y1-roi.y0)+' px';
+  });
+  window.addEventListener('mouseup',()=>{
+    if (drawingROI){ drawingROI=false; els.roiInfo.textContent = 'custom'; }
+  });
+
+  // Controls wiring
+  els.btnWebcam.onclick = async ()=>{
+    await listDevices();
+    startWebcam();
+  };
+  els.btnStop.onclick = ()=> stopAll();
+  els.fileInput.onchange = (e)=> {
+    const f = e.target.files?.[0]; if (f) loadFile(f);
+  };
+  els.applyConstraints.onclick = ()=> applyMediaConstraints();
+
+  els.scale.oninput = ()=>{ scale=parseFloat(els.scale.value); updateLiveLabels(); if (srcW){ procW=Math.max(8, Math.round(srcW*scale)); procH=Math.max(8, Math.round(srcH*scale)); ensureBuffers(); els.procRes.textContent=procW+'×'+procH; } };
+  els.blur.oninput = ()=>{ blurK=parseInt(els.blur.value); updateLiveLabels(); };
+  els.threshold.oninput = ()=>{ thr=parseInt(els.threshold.value); updateLiveLabels(); };
+  els.alpha.oninput = ()=>{ alpha=parseFloat(els.alpha.value); updateLiveLabels(); };
+  els.morph.oninput = ()=>{ morphIter=parseInt(els.morph.value); updateLiveLabels(); };
+  els.minArea.oninput = ()=>{ minArea = parseInt(els.minArea.value); };
+  els.fpsCap.oninput = ()=>{ fpsCap = parseInt(els.fpsCap.value); };
+  els.hmStrength.oninput = ()=>{ hmStrength=parseFloat(els.hmStrength.value); updateLiveLabels(); };
+  els.hmDecay.oninput = ()=>{ hmDecay=parseFloat(els.hmDecay.value); updateLiveLabels(); };
+  els.smooth.oninput = ()=>{ smoothN=parseInt(els.smooth.value); updateLiveLabels(); };
+
+  els.btnCalib.onclick = ()=>{
+    if (!cur) return;
+    // copia cur->bg
+    for (let i=0;i<bg.length;i++) bg[i]=cur[i];
+  };
+
+  els.btnAutoThr.onclick = async ()=>{
+    // observa 5s, estima percentil 99 del ruido
+    const samples=[];
+    const t0=performance.now();
+    while (performance.now()-t0 < 5000){
+      if (!playing) break;
+      // ya tenemos 'diff' del frame actual; si no, fuerza un frame
+      grabToGray(cur);
+      let work = cur;
+      if (blurK>0){ boxBlur1(work,tmp,procW,procH); work=tmp; if (blurK>1){ boxBlur1(work,tmp,procW,procH); work=tmp; } }
+      for (let i=0;i<work.length;i++){
+        const d = Math.abs(work[i]-bg[i]);
+        samples.push(d);
+      }
+      await new Promise(r=>setTimeout(r,50));
+    }
+    samples.sort((a,b)=>a-b);
+    const p99 = samples[Math.floor(samples.length*0.99)] || 20;
+    thr = Math.min(255, Math.max(5, Math.round(p99*1.5)));
+    els.threshold.value = thr; updateLiveLabels();
+  };
+
+  els.btnCSV.onclick = ()=>{
+    const blob = new Blob([log.join('\n')], {type:'text/csv'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'motion_log_'+Date.now()+'.csv';
+    a.click();
+  };
+  els.btnResetLog.onclick = ()=>{
+    log.length=0;
+    log.push(['ts','mode','motion','motion_smooth','event','roi','params','anchors_json'].join(','));
+  };
+
+  els.btnSnap.onclick = ()=>{
+    const a = document.createElement('a');
+    a.href = els.view.toDataURL('image/png');
+    a.download = 'snapshot_'+Date.now()+'.png';
+    a.click();
+  };
+
+  els.roiToggle.onclick = ()=>{
+    if (!roi){ // set small roi centered
+      roi = {x0:els.view.width*0.25,y0:els.view.height*0.25,x1:els.view.width*0.75,y1:els.view.height*0.75};
+      els.roiInfo.textContent='custom';
+      els.roiToggle.textContent='ROI: Personalizada';
+    } else {
+      roi = null; els.roiInfo.textContent='full'; els.roiToggle.textContent='ROI: Completa';
+    }
+  };
+  els.roiClear.onclick = ()=>{ roi=null; els.roiInfo.textContent='full'; };
+
+  els.addAnchor.onclick = ()=>{ wantAddAnchor=true; };
+  els.clearAnchors.onclick = ()=>{ anchors=[]; renderAnchorsList(); };
+
+  function renderAnchorsList(){
+    els.anchorList.innerHTML='';
+    for (const a of anchors){
+      const s = document.createElement('span');
+      s.className='badge';
+      s.textContent = '#'+a.id;
+      s.title = `(${a.x},${a.y})`;
+      s.onclick = ()=>{
+        anchors = anchors.filter(z=>z.id!==a.id);
+        renderAnchorsList();
+      };
+      els.anchorList.appendChild(s);
+    }
+  }
+
+  // Inicial
+  updateLiveLabels();
+  if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices){
+    listDevices();
+  }
+
+})();
+</script>
+</body>
+</html>
